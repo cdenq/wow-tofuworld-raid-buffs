@@ -23,6 +23,8 @@ namespace
 {
     constexpr uint32 PARTY_SIZE = 5;
     constexpr uint32 SPELL_DK_ANTI_MAGIC_SHELL_TALENT = 51052;
+    constexpr uint32 SPELL_DK_RUNE_TAP_PARTY = 59754;
+    constexpr uint8 DRUMS_MAX_LEVEL = 79;
 
     // Keeps only the Players that are in the raid of `reference`. Pets and other units are dropped.
     void KeepRaidPlayers(std::list<WorldObject*>& targets, Unit const* reference)
@@ -82,8 +84,12 @@ class spell_tofu_divide_heal : public SpellScript
 
     void Register() override
     {
-        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_tofu_divide_heal::FilterAroundTarget, EFFECT_0, TARGET_UNIT_DEST_AREA_ALLY);
-        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_tofu_divide_heal::FilterAroundCaster, EFFECT_0, TARGET_UNIT_CASTER_AREA_RAID);
+        // Only the hook that fits this spell's target type: the core logs an error for a hook that matches no effect.
+        SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(m_scriptSpellId);
+        if (spellInfo && spellInfo->Effects[EFFECT_0].TargetB.GetTarget() == TARGET_UNIT_DEST_AREA_ALLY)
+            OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_tofu_divide_heal::FilterAroundTarget, EFFECT_0, TARGET_UNIT_DEST_AREA_ALLY);
+        else
+            OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_tofu_divide_heal::FilterAroundCaster, EFFECT_0, TARGET_UNIT_CASTER_AREA_RAID);
         OnEffectHitTarget += SpellEffectFn(spell_tofu_divide_heal::ScaleHeal, EFFECT_0, SPELL_EFFECT_HEAL);
     }
 
@@ -91,7 +97,7 @@ private:
     uint32 _count = 0;
 };
 
-// Tranquility ticks and the Glyph of Rune Tap heal: the 5 lowest-health players of the caster's raid.
+// Tranquility ticks and the Glyph of Rune Tap heal: the 5 lowest-health players of the caster's raid. Rune Tap leaves out the death knight who cast it, as the core's spell_dk_rune_tap_party does.
 class spell_tofu_lowest_five_heal : public SpellScript
 {
     PrepareSpellScript(spell_tofu_lowest_five_heal);
@@ -99,12 +105,34 @@ class spell_tofu_lowest_five_heal : public SpellScript
     void FilterTargets(std::list<WorldObject*>& targets)
     {
         KeepRaidPlayers(targets, GetCaster());
+        if (m_scriptSpellId == SPELL_DK_RUNE_TAP_PARTY)
+            targets.remove(GetCaster());
         KeepLowest(targets, PARTY_SIZE);
     }
 
     void Register() override
     {
         OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_tofu_lowest_five_heal::FilterTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ALLY);
+    }
+};
+
+// Drums of War, Battle, and Restoration: no effect on units of level 80 or higher, as the core's spell_gen_filter_party_level_80 does for the party version of these spells.
+class spell_tofu_drums_level_limit : public SpellScript
+{
+    PrepareSpellScript(spell_tofu_drums_level_limit);
+
+    void FilterTargets(std::list<WorldObject*>& targets)
+    {
+        targets.remove_if([](WorldObject* object)
+        {
+            Unit* unit = object->ToUnit();
+            return unit && unit->GetLevel() > DRUMS_MAX_LEVEL;
+        });
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_tofu_drums_level_limit::FilterTargets, EFFECT_ALL, TARGET_UNIT_CASTER_AREA_RAID);
     }
 };
 
@@ -267,6 +295,7 @@ void AddSC_tofu_raid_buffs()
 {
     RegisterSpellScript(spell_tofu_divide_heal);
     RegisterSpellScript(spell_tofu_lowest_five_heal);
+    RegisterSpellScript(spell_tofu_drums_level_limit);
     RegisterSpellScriptWithArgs(spell_tofu_totem_pick_five, "spell_tofu_cleansing_totem_pick_five", true);
     RegisterSpellScriptWithArgs(spell_tofu_totem_pick_five, "spell_tofu_tremor_totem_pick_five", false);
     RegisterSpellScript(spell_tofu_anti_magic_zone);
